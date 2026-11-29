@@ -482,6 +482,18 @@ impl Menu {
         self.show_impl(comp, gfx, items, x, top, false, false, None, Some(card))
     }
 
+    pub fn show_compact_above(
+        &mut self,
+        comp: &Compositor,
+        gfx: &Gfx,
+        items: Vec<Item>,
+        x: i32,
+        edge: i32,
+        card: Card,
+    ) -> Result<()> {
+        self.show_impl(comp, gfx, items, x, edge, true, false, None, Some(card))
+    }
+
     pub fn dpi(&self) -> f32 {
         self.dpi
     }

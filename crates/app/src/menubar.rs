@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -138,6 +139,29 @@ fn mt(key: &'static str) -> String {
     t.strip_prefix("Menu:").unwrap_or(t).to_string()
 }
 
+/// Band taken by the Dock on this display, used as the hole in the bottom bar
+/// exactly like the notch is the hole in the top one.
+fn dock_gap() -> Option<Gap> {
+    unsafe {
+        let dock = match FindWindowW(w!("AzrDock"), None) {
+            Ok(h) if !h.0.is_null() => h,
+            _ => return None,
+        };
+        if !IsWindowVisible(dock).as_bool() {
+            return None;
+        }
+        let mut r = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(dock, &mut r).is_err() {
+            return None;
+        }
+        let origin = crate::display::selected().origin().0;
+        Some(Gap {
+            left: (r.left - origin) as f32,
+            right: (r.right - origin) as f32,
+        })
+    }
+}
+
 fn compact_tray_label(name: &str) -> String {
     const MAX_CHARS: usize = 26;
     let mut chars = name.chars();
@@ -260,6 +284,7 @@ fn apply_prefs() {
             (want_dpi - b.dpi).abs() > 0.01
                 || b.screen != display.size()
                 || (b.popup.rect.0, b.popup.rect.1) != display.origin()
+                    && !prefs::get().menubar_bottom
         })
         .unwrap_or(false);
         if rescale {
@@ -277,6 +302,7 @@ fn apply_prefs() {
         with_bar(|b| {
             b.check_fullscreen();
             b.apply_look();
+            b.place();
             b.relayout();
             b.render();
         });
@@ -309,7 +335,10 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         }
     };
     let _ = popup.panel.set_tier(tier);
-    popup.set_rect(display.origin().0, display.origin().1, screen.0, h)?;
+    let bounds = display.bounds;
+    let bottom = prefs::get().menubar_bottom;
+    let top_y = if bottom { bounds.bottom - h } else { display.origin().1 };
+    popup.set_rect(display.origin().0, top_y, screen.0, h)?;
     popup.panel.set_radius(0.0)?;
     popup.panel.set_rect(0.0, 0.0, 0.0, 0.0)?;
     let bg = comp.CreateSpriteVisual()?;
@@ -326,7 +355,9 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     let mut menu = Menu::new(comp, popup.hwnd, dpi, screen, tier)?;
     menu.set_work_area(display.bounds);
     popup.show();
-    shell::appbar::reserve_top(popup.hwnd, screen.0, h);
+    if !bottom {
+        shell::appbar::reserve_top(popup.hwnd, screen.0, h);
+    }
     unsafe {
         SetTimer(
             Some(popup.hwnd),
@@ -770,10 +801,14 @@ impl Bar {
                 width: icon_w,
             });
         }
-        let gap = services::notch().map(|(l, r, _)| Gap {
-            left: l as f32,
-            right: r as f32,
-        });
+        let gap = if prefs::get().menubar_bottom {
+            dock_gap()
+        } else {
+            services::notch().map(|(l, r, _)| Gap {
+                left: l as f32,
+                right: r as f32,
+            })
+        };
         let (l, r) = lay::layout(self.screen.0 as f32, 6.0 * d, &left, &right, gap);
         self.left = l;
         self.right = r;
@@ -782,12 +817,66 @@ impl Bar {
             .unwrap_or((26.0 * d).round() as i32);
         if want_h != self.h {
             self.h = want_h;
-            let _ =
-                self.popup
-                    .set_rect(self.popup.rect.0, self.popup.rect.1, self.screen.0, self.h);
-            let _ = self.popup.panel.set_radius(0.0);
+            self.place();
             self.apply_bg();
-            shell::appbar::reserve_top(self.popup.hwnd, self.screen.0, self.h);
+        }
+        self.apply_region();
+    }
+
+    /// Sit on the top edge, or on the bottom edge beside the Dock.
+    fn place(&mut self) {
+        let display = crate::display::selected();
+        let bottom = prefs::get().menubar_bottom;
+        let y = if bottom {
+            display.bounds.bottom - self.h
+        } else {
+            display.origin().1
+        };
+        let want = (display.origin().0, y, self.screen.0, self.h);
+        let have = (
+            self.popup.rect.0,
+            self.popup.rect.1,
+            self.popup.rect.2,
+            self.popup.rect.3,
+        );
+        if want != have {
+            let _ = self.popup.set_rect(want.0, want.1, want.2, want.3);
+            let _ = self.popup.panel.set_radius(0.0);
+            if bottom {
+                shell::appbar::release_top();
+            } else {
+                shell::appbar::reserve_top(self.popup.hwnd, self.screen.0, self.h);
+            }
+        }
+        self.apply_region();
+    }
+
+    /// On the bottom edge the bar must stop where the Dock starts, otherwise it
+    /// would paint over the Dock and eat its clicks.
+    fn apply_region(&self) {
+        unsafe {
+            let gap = if prefs::get().menubar_bottom {
+                dock_gap()
+            } else {
+                None
+            };
+            let Some(g) = gap else {
+                let _ = SetWindowRgn(self.popup.hwnd, None, true);
+                return;
+            };
+            let w = self.screen.0;
+            let h = self.h;
+            let l = (g.left.round() as i32).clamp(0, w);
+            let r = (g.right.round() as i32).clamp(0, w);
+            if l <= 0 && r >= w {
+                let _ = SetWindowRgn(self.popup.hwnd, None, true);
+                return;
+            }
+            let left = CreateRectRgn(0, 0, l.max(1), h);
+            let right = CreateRectRgn(r.min(w - 1), 0, w, h);
+            let _ = CombineRgn(Some(left), Some(left), Some(right), RGN_OR);
+            let _ = DeleteObject(right.into());
+            let _ = SetWindowRgn(self.popup.hwnd, Some(left), true);
         }
     }
 
@@ -1588,19 +1677,20 @@ impl Bar {
             return;
         };
         let (comp, gfx) = (self.comp.clone(), &self.gfx);
+        let bottom = prefs::get().menubar_bottom;
         let top = self.popup.rect.1 + self.h;
+        let bx = self.popup.rect.0 + x as i32;
         let r = if id == TRAY {
-            self.menu.show_compact_below(
-                &comp,
-                gfx,
-                items,
-                self.popup.rect.0 + x as i32,
-                top,
-                TRAY_CARD,
-            )
+            if bottom {
+                self.menu
+                    .show_compact_above(&comp, gfx, items, bx, self.popup.rect.1, TRAY_CARD)
+            } else {
+                self.menu.show_compact_below(&comp, gfx, items, bx, top, TRAY_CARD)
+            }
+        } else if bottom {
+            self.menu.show(&comp, gfx, items, bx, self.popup.rect.1)
         } else {
-            self.menu
-                .show_below(&comp, gfx, items, self.popup.rect.0 + x as i32, top)
+            self.menu.show_below(&comp, gfx, items, bx, top)
         };
         if let Err(e) = &r {
             log::line("menubar", &format!("menu gagal: {e}"));

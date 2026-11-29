@@ -37,6 +37,7 @@ $want# Azr ghi de settings.cfg bang trang thai trong bo nho, nen phai tat Azr tr
     main_display    = 0
     autostart       = 'true'
     menubar         = 'true'
+    menubar_bottom  = 'true'   # bar on the bottom edge, left/right of the Dock
     shortcut_search = '8,32'   # Win + Space = Spotlight (8 = WIN, 32 = VK_SPACE)
 }
 if (-not (Test-Path $file)) {

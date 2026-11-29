@@ -189,6 +189,7 @@ enum Action {
     DesktopButton,
     TrayButton,
     BarStyle(u8),
+    BarPos(u8),
     HotCycle(usize),
     HotAction(usize, azr_core::settings::HotAction),
     StageOn,
@@ -2140,6 +2141,14 @@ impl Win {
                                 ],
                                 cur,
                             ),
+                            RowDef::Segments(
+                                prefs::tr("menu bar position"),
+                                vec![
+                                    (prefs::tr("Top"), Action::BarPos(0)),
+                                    (prefs::tr("Bottom (next to Dock)"), Action::BarPos(1)),
+                                ],
+                                if s.menubar_bottom { 1 } else { 0 },
+                            ),
                             RowDef::Toggle(
                                 prefs::tr("24-hour clock"),
                                 s.clock_24h,
@@ -3617,6 +3626,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         s.menubar_style = azr_core::settings::BarStyle::Dark;
                     }
                 }),
+                Some(Action::BarPos(m)) => prefs::update(|s| s.menubar_bottom = m == 1),
                 Some(Action::Clock24) => prefs::update(|s| s.clock_24h = !s.clock_24h),
                 Some(Action::DesktopButton) => {
                     prefs::update(|s| s.menubar_desktop = !s.menubar_desktop)

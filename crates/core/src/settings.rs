@@ -319,6 +319,8 @@ pub struct Settings {
     pub menubar_style: BarStyle,
     pub menubar_desktop: bool,
     pub menubar_tray: bool,
+    /// Bar sits on the bottom edge, left and right of the Dock (WacOS style).
+    pub menubar_bottom: bool,
     pub hot: [HotAction; 4],
     pub stage: bool,
     pub switcher: bool,
@@ -403,6 +405,7 @@ impl Default for Settings {
             menubar_style: BarStyle::Dark,
             menubar_desktop: false,
             menubar_tray: false,
+            menubar_bottom: false,
             hot: [HotAction::None; 4],
             stage: false,
             switcher: true,
@@ -804,6 +807,11 @@ impl Settings {
                         s.menubar_tray = b;
                     }
                 }
+                "menubar_bottom" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.menubar_bottom = b;
+                    }
+                }
                 "menubar_material" => {
                     if let Some(b) = parse_bool(v) {
                         s.menubar_material = b;
@@ -959,6 +967,7 @@ impl Settings {
             "menu_logo={}\noverview_alt_tab={}\nmenubar_desktop={}\nmenubar_tray={}\n",
             self.menu_logo, self.overview_alt_tab, self.menubar_desktop, self.menubar_tray
         ));
+        text.push_str(&format!("menubar_bottom={}\n", self.menubar_bottom));
         text.push_str(&format!(
             "launchpad_key={}\nlaunchpad_icon={}\n",
             self.launchpad_key, self.launchpad_icon

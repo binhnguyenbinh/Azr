@@ -2544,6 +2544,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with_dock(hwnd, |d| d.on_leave());
             LRESULT(0)
         }
+        // Scroll over the Dock resizes it, icons follow (same metric).
+        WM_MOUSEWHEEL => {
+            let step = if ((wp.0 >> 16) as i16) > 0 { 2 } else { -2 };
+            crate::prefs::update(|s| {
+                s.dock_size = (s.dock_size as i32 + step).clamp(32, 72) as u8
+            });
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
             with_dock(hwnd, |d| d.on_down(x, y));
