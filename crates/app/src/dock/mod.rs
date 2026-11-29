@@ -167,6 +167,7 @@ pub struct Dock {
 
     pins: Vec<Pin>,
     pins_path: PathBuf,
+    finder_wacos: bool,
     recents: Vec<Pin>,
     recents_path: PathBuf,
     stack_files: Vec<String>,
@@ -346,6 +347,55 @@ pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, Strin
     });
 }
 
+/// Explorer pin can start the WacOS Finder (column view) instead of Explorer.
+/// Settings -> Dock -> "Finder icon opens"; an explicit path can live in
+/// `%APPDATA%\Azr\finder.txt` when the app was installed somewhere else.
+fn wacos_finder() -> Option<std::path::PathBuf> {
+    let custom = std::fs::read_to_string(paths::config_dir().join("finder.txt"))
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists());
+    if custom.is_some() {
+        return custom;
+    }
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    ["WacOS-Rust", "WacOS"]
+        .iter()
+        .map(|dir| {
+            std::path::PathBuf::from(&base)
+                .join("Programs")
+                .join(dir)
+                .join("bin")
+                .join("WacOSFinder.exe")
+        })
+        .find(|p| p.exists())
+}
+
+/// Adds a Dock slot for the WacOS Finder (column view) without touching the
+/// Explorer pin: Explorer stays the default, the extra icon opens the Finder.
+/// `iconpack::EXE_ALIASES` maps `wacosfinder` to the macOS Finder icon.
+fn with_finder_pin(mut pins: Vec<Pin>) -> Vec<Pin> {
+    if !crate::prefs::get().finder_wacos {
+        return pins;
+    }
+    let Some(finder) = wacos_finder() else {
+        log::line("dock", "finder: WacOS Finder tidak ditemukan, lewati");
+        return pins;
+    };
+    let path = finder.to_string_lossy().into_owned();
+    if pins.iter().any(|p| p.path.eq_ignore_ascii_case(&path)) {
+        return pins;
+    }
+    log::line("dock", &format!("finder: pin tambahan -> {path}"));
+    pins.push(Pin {
+        name: "WacOS Finder".to_string(),
+        path,
+    });
+    pins
+}
+
 fn metrics_from_prefs(dpi: f32) -> Metrics {
     let s = crate::prefs::get();
     Metrics::custom(
@@ -417,7 +467,8 @@ impl Dock {
                 crate::prefs::get().icon_pack,
             );
             let pins_path = paths::config_dir().join("pins.txt");
-            let pins = pins::load(&pins_path);
+        let finder_wacos = crate::prefs::get().finder_wacos;
+            let pins = with_finder_pin(pins::load(&pins_path));
             let recents_path = paths::config_dir().join("recents.txt");
             let recents: Vec<Pin> = pins::load(&recents_path)
                 .into_iter()
@@ -466,6 +517,7 @@ impl Dock {
                 opts,
                 pins,
                 pins_path,
+                finder_wacos,
                 recents,
                 recents_path,
                 stack_files: Vec::new(),
@@ -1349,6 +1401,14 @@ impl Dock {
         }
         if s.dock_plates != self.plates {
             self.plates = s.dock_plates;
+            self.surfaces.clear();
+            self.requested.clear();
+            self.signature.clear();
+            self.refresh_windows();
+        }
+        if s.finder_wacos != self.finder_wacos {
+            self.finder_wacos = s.finder_wacos;
+            self.pins = with_finder_pin(pins::load(&self.pins_path));
             self.surfaces.clear();
             self.requested.clear();
             self.signature.clear();

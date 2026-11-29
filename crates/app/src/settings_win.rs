@@ -190,6 +190,7 @@ enum Action {
     TrayButton,
     BarStyle(u8),
     BarPos(u8),
+    FinderApp(u8),
     HotCycle(usize),
     HotAction(usize, azr_core::settings::HotAction),
     StageOn,
@@ -1886,6 +1887,17 @@ impl Win {
                     None,
                     vec![
                         RowDef::Toggle(prefs::tr("Enable Dock"), s.dock_enabled, Action::DockOn),
+                        RowDef::Segments(
+                            prefs::tr("Finder icon opens"),
+                            vec![
+                                (
+                                    prefs::tr("Windows Explorer"),
+                                    Action::FinderApp(0),
+                                ),
+                                (prefs::tr("WacOS Finder (columns)"), Action::FinderApp(1)),
+                            ],
+                            if s.finder_wacos { 1 } else { 0 },
+                        ),
                         RowDef::Segments(
                             prefs::tr("When to show Dock"),
                             behaviors(true),
@@ -3627,6 +3639,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 }),
                 Some(Action::BarPos(m)) => prefs::update(|s| s.menubar_bottom = m == 1),
+                Some(Action::FinderApp(m)) => prefs::update(|s| s.finder_wacos = m == 1),
                 Some(Action::Clock24) => prefs::update(|s| s.clock_24h = !s.clock_24h),
                 Some(Action::DesktopButton) => {
                     prefs::update(|s| s.menubar_desktop = !s.menubar_desktop)
