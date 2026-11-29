@@ -347,41 +347,49 @@ pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, Strin
     });
 }
 
-/// Explorer pin can start the WacOS Finder (column view) instead of Explorer.
-/// Settings -> Dock -> "Finder icon opens"; an explicit path can live in
-/// `%APPDATA%\Azr\finder.txt` when the app was installed somewhere else.
-fn wacos_finder() -> Option<std::path::PathBuf> {
+/// File manager with Miller columns for the extra Dock slot: the Files app when
+/// installed (WinUI, closest to Explorer), otherwise the WacOS Finder. An
+/// explicit path can live in `%APPDATA%\Azr\finder.txt`.
+fn column_finder() -> Option<(std::path::PathBuf, &'static str)> {
+    let base = std::env::var("LOCALAPPDATA").ok()?;
     let custom = std::fs::read_to_string(paths::config_dir().join("finder.txt"))
         .ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .map(std::path::PathBuf::from)
         .filter(|p| p.exists());
-    if custom.is_some() {
-        return custom;
+    if let Some(p) = custom {
+        return Some((p, "Finder (columns)"));
     }
-    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let files = std::path::PathBuf::from(&base)
+        .join("Microsoft\\WindowsApps\\files-stable.exe");
+    if files.exists() {
+        return Some((files, "Files"));
+    }
     ["WacOS-Rust", "WacOS"]
         .iter()
         .map(|dir| {
-            std::path::PathBuf::from(&base)
-                .join("Programs")
-                .join(dir)
-                .join("bin")
-                .join("WacOSFinder.exe")
+            (
+                std::path::PathBuf::from(&base)
+                    .join("Programs")
+                    .join(dir)
+                    .join("bin")
+                    .join("WacOSFinder.exe"),
+                "WacOS Finder",
+            )
         })
-        .find(|p| p.exists())
+        .find(|(p, _)| p.exists())
 }
 
-/// Adds a Dock slot for the WacOS Finder (column view) without touching the
+/// Adds a Dock slot for the column-view file manager without touching the
 /// Explorer pin: Explorer stays the default, the extra icon opens the Finder.
-/// `iconpack::EXE_ALIASES` maps `wacosfinder` to the macOS Finder icon.
+/// `iconpack::EXE_ALIASES` maps the exe stems to the macOS Finder icon.
 fn with_finder_pin(mut pins: Vec<Pin>) -> Vec<Pin> {
     if !crate::prefs::get().finder_wacos {
         return pins;
     }
-    let Some(finder) = wacos_finder() else {
-        log::line("dock", "finder: WacOS Finder tidak ditemukan, lewati");
+    let Some((finder, name)) = column_finder() else {
+        log::line("dock", "finder: tidak ada app kolom, lewati");
         return pins;
     };
     let path = finder.to_string_lossy().into_owned();
@@ -390,10 +398,23 @@ fn with_finder_pin(mut pins: Vec<Pin>) -> Vec<Pin> {
     }
     log::line("dock", &format!("finder: pin tambahan -> {path}"));
     pins.push(Pin {
-        name: "WacOS Finder".to_string(),
+        name: name.to_string(),
         path,
     });
     pins
+}
+
+/// Files starts on its widget Home page when no folder is passed, so give it the
+/// user profile to land straight in the column view.
+fn open_app(path: &str) {
+    let files = path
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|n| n.eq_ignore_ascii_case("files-stable.exe"));
+    match files.then(|| std::env::var("USERPROFILE").ok()).flatten() {
+        Some(home) => launch::run(path, &home),
+        None => launch::open(path),
+    }
 }
 
 fn metrics_from_prefs(dpi: f32) -> Metrics {
@@ -1896,7 +1917,7 @@ impl Dock {
                 } else if task_manager {
                     launch::task_manager();
                 } else {
-                    launch::open(&it.path);
+                    open_app(&it.path);
                     if let Some(v) = self.views.get(idx) {
                         let _ = v.bounce(self.icon_y);
                     }
@@ -1939,7 +1960,7 @@ impl Dock {
     fn on_middle_click(&mut self, x: f32) {
         if let Some((_, Entry::App(i))) = self.entry_at(x) {
             if let Some(it) = self.items.get(i) {
-                launch::open(&it.path);
+                open_app(&it.path);
             }
         }
     }
@@ -2346,7 +2367,7 @@ impl Dock {
             }
             CMD_OPEN => {
                 if let Some(it) = &info.item {
-                    launch::open(&it.path);
+                    open_app(&it.path);
                 } else if let Some(key) = info.special {
                     if key == START_KEY {
                         if !crate::menubar::open_system_menu() {

@@ -1894,7 +1894,7 @@ impl Win {
                                     prefs::tr("Windows Explorer"),
                                     Action::FinderApp(0),
                                 ),
-                                (prefs::tr("WacOS Finder (columns)"), Action::FinderApp(1)),
+                                (prefs::tr("Columns (Files)"), Action::FinderApp(1)),
                             ],
                             if s.finder_wacos { 1 } else { 0 },
                         ),
