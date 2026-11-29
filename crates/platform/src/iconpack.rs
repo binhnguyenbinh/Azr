@@ -151,15 +151,26 @@ fn resolve(s: &State, app: &str) -> Option<String> {
     let want = if let Some((_, n)) = SPECIAL.iter().find(|(k, _)| *k == path) {
         *n
     } else if let Some(rest) = path.strip_prefix("shell:appsfolder\\") {
-        UWP_ALIASES.iter().find(|(tok, _)| rest.contains(tok))?.1
+        match UWP_ALIASES.iter().find(|(tok, _)| rest.contains(tok)) {
+            Some((_, n)) => *n,
+            None => return hit(s, rest.split('!').next().unwrap_or(rest)),
+        }
     } else if path.starts_with("shell:") {
         return None;
     } else {
         let stem = exe_stem(&path);
-        EXE_ALIASES.iter().find(|(e, _)| *e == stem)?.1
+        match EXE_ALIASES.iter().find(|(e, _)| *e == stem) {
+            Some((_, n)) => *n,
+            // ao: ngoai danh sach macOS, dung ten file exe (zalo.png, winword.png, ...)
+            None => return hit(s, &stem),
+        }
     };
+    hit(s, want)
+}
+
+fn hit(s: &State, name: &str) -> Option<String> {
     s.index
-        .get(&want.to_lowercase())
+        .get(&name.to_lowercase())
         .map(|p| p.to_string_lossy().to_string())
 }
 
@@ -219,19 +230,22 @@ mod tests {
     }
 
     #[test]
-    fn third_party_apps_are_never_replaced() {
-        let s = state_with(&["Finder", "Safari", "Notes"]);
+    fn third_party_apps_use_pack_when_present() {
+        let s = state_with(&["Finder", "Safari", "Notes", "Brave", "Zalo", "WinWord"]);
+        // khong co trong pack -> giu icon goc
+        let none = state_with(&["Finder"]);
+        assert!(resolve(&none, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").is_none());
+        // co trong pack theo ten exe -> dung
         assert!(resolve(
             &s,
             "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
         )
-        .is_none());
-        assert!(resolve(
-            &s,
-            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
-        )
-        .is_none());
-        assert!(resolve(&s, "C:\\Apps\\Notes.exe").is_none());
+        .unwrap()
+        .ends_with("Brave.png"));
+        assert!(resolve(&s, "C:\\Program Files\\Zalo\\Zalo.exe").unwrap().ends_with("Zalo.png"));
+        assert!(resolve(&s, "C:\\Program Files\\Microsoft Office\\WINWORD.EXE")
+            .unwrap()
+            .ends_with("WinWord.png"));
     }
 
     #[test]
