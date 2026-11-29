@@ -563,14 +563,26 @@ impl Dock {
         let d = self.dpi;
         let icon = self.m.icon;
 
-        let (pad_top, pad_bottom) = (12.0 * d, 18.0 * d);
+        // Pads follow the icon size so a small Dock does not stay chunky; capped at
+        // the classic 12/18 dp so large sizes keep the same look.
+        let pad_top = (icon * 0.25).min(12.0 * d);
+        let pad_bottom = (icon * 0.375).min(18.0 * d);
         let margin = crate::prefs::get().dock_margin as f32 * d;
         self.margin = margin;
-        self.card_h = pad_top + icon + pad_bottom;
+        // When the bar sits on the bottom edge, a shrunken Dock stops at the bar
+        // height so the two outer frames read as one strip.
+        let bar_h = if crate::prefs::get().menubar_bottom {
+            crate::services::notch()
+                .map(|(_, _, h)| h as f32)
+                .unwrap_or(26.0 * d)
+        } else {
+            0.0
+        };
+        self.card_h = (pad_top + icon + pad_bottom).max(bar_h);
         let headroom = icon * (self.m.max_scale - 1.0) + 6.0 * d;
         let win_h = (margin + self.card_h + headroom).ceil();
         self.card_y = win_h - margin - self.card_h;
-        self.icon_y = self.card_y + pad_top;
+        self.icon_y = self.card_y + ((self.card_h - icon) / 2.0).max(0.0);
         self.dot_y = self.icon_y + icon + (pad_bottom - 4.0 * d) / 2.0 + 1.0 * d;
         self.win.1 = win_h as i32;
     }
@@ -2548,7 +2560,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => {
             let step = if ((wp.0 >> 16) as i16) > 0 { 2 } else { -2 };
             crate::prefs::update(|s| {
-                s.dock_size = (s.dock_size as i32 + step).clamp(32, 72) as u8
+                s.dock_size = (s.dock_size as i32 + step).clamp(16, 72) as u8
             });
             LRESULT(0)
         }

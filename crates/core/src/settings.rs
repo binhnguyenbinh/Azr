@@ -596,7 +596,7 @@ impl Settings {
                 "dock_size" => {
                     s.dock_size = v
                         .parse::<i32>()
-                        .map(|n| n.clamp(32, 72) as u8)
+                        .map(|n| n.clamp(16, 72) as u8)
                         .unwrap_or(s.dock_size)
                 }
                 "dock_gap" => {

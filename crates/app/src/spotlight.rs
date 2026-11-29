@@ -1698,7 +1698,7 @@ impl Spot {
                 self.text(
                     &body,
                     &open,
-                    tx + qw + 8.0 * d,
+                    tx + qw + 12.0 * d,
                     cy,
                     (16.0 * d).round() as i32,
                     400,

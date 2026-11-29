@@ -204,14 +204,15 @@ unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     .any(|vk| GetAsyncKeyState(*vk) < 0);
             }
             // Chords the shell reserves (Win + Space and friends) are taken here.
-            if !up && tap.held != 0 {
+            // Match on the real Win key state, not on our tap bookkeeping: a stale held
+            // bit would make every later keystroke look like Win + <letter>.
+            if !up && (GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0) {
                 let mods = WIN
                     | (if GetAsyncKeyState(0x11) < 0 { CTRL } else { 0 })
                     | (if GetAsyncKeyState(0x12) < 0 { ALT } else { 0 })
                     | (if GetAsyncKeyState(0x10) < 0 { SHIFT } else { 0 });
                 if let Some(id) = crate::shortcuts::hook_match(key.vkCode as u16, mods) {
-                    tap.used = true; // a consumed chord is not a Windows key tap
-                    TAP.set(tap);
+                    TAP.set(WinTap::default());
                     SWALLOW.set(key.vkCode as u16);
                     CHORD_USED.set(true);
                     let _ = PostMessageW(

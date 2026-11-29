@@ -3,6 +3,8 @@ use azr_ui::host::{attach, Surface};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::{Compositor, ContainerVisual};
 use windows_core::Result;
@@ -95,7 +97,25 @@ impl Popup {
     pub fn show_active(&self) {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
+            // A background process cannot take the foreground on its own, so
+            // SetForegroundWindow is refused and the keystrokes would keep going to
+            // the window behind (typed text and Win chords leak there). Borrow the
+            // foreground thread's input queue for the call.
+            let fg = GetForegroundWindow();
+            let ft = if fg.0.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(fg, None)
+            };
+            let cur = GetCurrentThreadId();
+            let attached = ft != 0 && ft != cur && AttachThreadInput(ft, cur, true).as_bool();
+            let _ = BringWindowToTop(self.hwnd);
             let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetActiveWindow(self.hwnd);
+            let _ = SetFocus(Some(self.hwnd));
+            if attached {
+                let _ = AttachThreadInput(ft, cur, false);
+            }
         }
     }
 
