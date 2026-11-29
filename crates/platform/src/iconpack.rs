@@ -234,7 +234,11 @@ mod tests {
         let s = state_with(&["Finder", "Safari", "Notes", "Brave", "Zalo", "WinWord"]);
         // khong co trong pack -> giu icon goc
         let none = state_with(&["Finder"]);
-        assert!(resolve(&none, "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").is_none());
+        assert!(resolve(
+            &none,
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+        )
+        .is_none());
         // co trong pack theo ten exe -> dung
         assert!(resolve(
             &s,
@@ -242,10 +246,14 @@ mod tests {
         )
         .unwrap()
         .ends_with("Brave.png"));
-        assert!(resolve(&s, "C:\\Program Files\\Zalo\\Zalo.exe").unwrap().ends_with("Zalo.png"));
-        assert!(resolve(&s, "C:\\Program Files\\Microsoft Office\\WINWORD.EXE")
+        assert!(resolve(&s, "C:\\Program Files\\Zalo\\Zalo.exe")
             .unwrap()
-            .ends_with("WinWord.png"));
+            .ends_with("Zalo.png"));
+        assert!(
+            resolve(&s, "C:\\Program Files\\Microsoft Office\\WINWORD.EXE")
+                .unwrap()
+                .ends_with("WinWord.png")
+        );
     }
 
     #[test]

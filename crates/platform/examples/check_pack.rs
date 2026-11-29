@@ -1,7 +1,9 @@
 // Kiem tra bo icon thuc te tren may nay: cargo run -p azr-platform --example check_pack
 // Khong can Azr dang chay; chi doc %APPDATA%\Azr\iconpack.
 fn main() {
-    let cfg = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("Azr").join("iconpack");
+    let cfg = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap())
+        .join("Azr")
+        .join("iconpack");
     azr_platform::iconpack::configure(&cfg, true);
     println!("pack dir : {}", cfg.display());
     println!("pack size: {}", azr_platform::iconpack::count());
@@ -18,7 +20,11 @@ fn main() {
     let mut miss = 0;
     for a in apps {
         match azr_platform::iconpack::lookup(a) {
-            Some(p) => println!("  ok   {:>12} -> {}", a.rsplit('\\').next().unwrap(), p.rsplit('\\').next().unwrap()),
+            Some(p) => println!(
+                "  ok   {:>12} -> {}",
+                a.rsplit('\\').next().unwrap(),
+                p.rsplit('\\').next().unwrap()
+            ),
             None => {
                 miss += 1;
                 println!("  none {:>12}", a.rsplit('\\').next().unwrap());

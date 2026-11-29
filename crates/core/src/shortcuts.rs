@@ -41,6 +41,9 @@ impl Command {
 pub const ALT: u8 = 1;
 pub const CTRL: u8 = 2;
 pub const SHIFT: u8 = 4;
+/// Windows key. Windows reserves Win+<key> for the shell, so RegisterHotKey refuses
+/// these chords; the app falls back to its keyboard hook.
+pub const WIN: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chord {
@@ -51,7 +54,7 @@ pub struct Chord {
 impl Chord {
     pub fn new(modifiers: u8, key: u16) -> Option<Self> {
         if modifiers == 0
-            || modifiers & !(CTRL | ALT | SHIFT) != 0
+            || modifiers & !(CTRL | ALT | SHIFT | WIN) != 0
             || !matches!(
                 key, 0x08 | 0x09 | 0x0D | 0x1B | 0x20..=0x28 | 0x2D..=0x2E | 0x30..=0x39
                     | 0x41..=0x5A | 0x70..=0x7A | 0x7C..=0x87 | 0xBA..=0xC0 | 0xDB..=0xDE
@@ -80,7 +83,7 @@ impl Chord {
 
     pub fn label(self) -> String {
         let mut parts = Vec::new();
-        for (mask, name) in [(CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, "Shift")] {
+        for (mask, name) in [(CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, "Shift"), (WIN, "Win")] {
             if self.modifiers & mask != 0 {
                 parts.push(name.to_owned());
             }
@@ -114,6 +117,18 @@ impl Chord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_chords_round_trip_for_spotlight() {
+        let chord = Chord::new(WIN, 0x20).unwrap();
+        assert_eq!(chord.label(), "Win + Space");
+        assert_eq!(Chord::parse(&chord.encode()), Some(chord));
+        assert_eq!(Chord::parse("8,32"), Some(chord));
+        assert_eq!(
+            Chord::new(WIN | ALT, 0x20).unwrap().label(),
+            "Alt + Win + Space"
+        );
+    }
 
     #[test]
     fn accepts_alt_space_and_round_trips() {

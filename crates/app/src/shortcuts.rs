@@ -1,6 +1,7 @@
 use crate::prefs;
 use azr_core::settings::Settings;
-use azr_core::shortcuts::{Chord, Command, ALT, CTRL, SHIFT};
+use azr_core::shortcuts::{Chord, Command, ALT, CTRL, SHIFT, WIN};
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU16, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -13,6 +14,12 @@ const BASE: i32 = 0xAB01;
 const SPARE: i32 = 16;
 pub const WM_CAPTURED: u32 = WM_APP + 177;
 
+/// Chords RegisterHotKey cannot own (the Windows key belongs to the shell).
+/// They are matched inside the keyboard hook instead.
+thread_local! {
+    static HOOKED: Cell<[Option<(i32, Chord)>; 3]> = const { Cell::new([None; 3]) };
+}
+
 #[derive(Clone, Copy)]
 struct Binding {
     id: i32,
@@ -23,6 +30,7 @@ struct Controller {
     hwnd: HWND,
     bindings: [Option<Binding>; 3],
     windows_key: bool,
+    hook: bool,
     last_requested: [Option<Chord>; 3],
 }
 
@@ -45,32 +53,63 @@ impl Controller {
         if old.is_some_and(|b| b.chord == chord) {
             return true;
         }
+        let old_hook = HOOKED.with(|h| h.get()[index]);
+        if old_hook.is_some_and(|(_, c)| c == chord) {
+            return true;
+        }
         let primary = BASE + index as i32;
-        let id = if old.is_some_and(|b| b.id == primary) {
-            primary + SPARE
-        } else {
-            primary
-        };
+        let taken =
+            old.is_some_and(|b| b.id == primary) || old_hook.is_some_and(|(i, _)| i == primary);
+        let id = if taken { primary + SPARE } else { primary };
+        let mut via_hook = false;
         unsafe {
             let modifiers = HOT_KEY_MODIFIERS(u32::from(chord.modifiers)) | MOD_NOREPEAT;
             if RegisterHotKey(Some(self.hwnd), id, modifiers, u32::from(chord.key)).is_err() {
-                return false;
-            }
-            if let Some(old) = old {
-                let _ = UnregisterHotKey(Some(self.hwnd), old.id);
+                // The shell owns every Win+<key> chord; take it from the keyboard hook.
+                if chord.modifiers & WIN == 0 {
+                    return false;
+                }
+                via_hook = true;
             }
         }
-        self.bindings[index] = Some(Binding { id, chord });
+        if via_hook {
+            if let Some(old) = old {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(self.hwnd), old.id);
+                }
+            }
+            self.bindings[index] = None;
+            HOOKED.with(|h| {
+                let mut slots = h.get();
+                slots[index] = Some((id, chord));
+                h.set(slots);
+            });
+        } else {
+            HOOKED.with(|h| {
+                let mut slots = h.get();
+                slots[index] = None;
+                h.set(slots);
+            });
+            if let Some(old) = old {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(self.hwnd), old.id);
+                }
+            }
+            self.bindings[index] = Some(Binding { id, chord });
+        }
         true
     }
 
     fn sync_windows(&mut self, settings: &Settings) {
-        let enabled =
+        let launchpad =
             settings.launchpad_key == 1 && settings.shortcuts[Command::Launchpad.index()].is_none();
-        if self.windows_key != enabled {
-            crate::launchpad::bind_windows_key(self.hwnd, enabled);
-            self.windows_key = enabled;
+        // hook-owned chords need the same keyboard hook as the Windows key tap
+        let enabled = launchpad || hook_needed();
+        if self.hook != enabled || self.windows_key != launchpad {
+            crate::launchpad::bind_windows_key(self.hwnd, enabled, launchpad);
+            self.hook = enabled;
         }
+        self.windows_key = launchpad;
     }
 }
 
@@ -80,6 +119,7 @@ pub fn init(hwnd: HWND) {
             hwnd,
             bindings: [None; 3],
             windows_key: false,
+            hook: false,
             last_requested: [None; 3],
         });
     });
@@ -158,6 +198,13 @@ pub fn invoke(id: i32) {
             .into_iter()
             .find(|c| controller.bindings[c.index()].is_some_and(|binding| binding.id == id))
     });
+    let command = command.or_else(|| {
+        HOOKED.with(|h| {
+            Command::ALL
+                .into_iter()
+                .find(|c| h.get()[c.index()].is_some_and(|(hook_id, _)| hook_id == id))
+        })
+    });
     match command {
         Some(Command::Search) => crate::spotlight::toggle(),
         Some(Command::Launchpad) => crate::launchpad::toggle(),
@@ -185,8 +232,29 @@ pub fn active_label(command: Command) -> Option<String> {
                 || c.bindings[command.index()]
                     .is_some_and(|binding| binding.chord == effective(&settings, command))
         })
-    });
+    }) || hooked(command);
     active.then(|| configured_label(command))
+}
+
+/// True while this command's chord is served by the keyboard hook, not RegisterHotKey.
+pub fn hooked(command: Command) -> bool {
+    HOOKED.with(|h| h.get()[command.index()].is_some())
+}
+
+/// True when at least one chord needs the keyboard hook.
+pub fn hook_needed() -> bool {
+    HOOKED.with(|h| h.get().iter().any(|slot| slot.is_some()))
+}
+
+/// Match a key press against hook-owned chords. `mods` uses the same bits as `Chord`.
+pub fn hook_match(vk: u16, mods: u8) -> Option<i32> {
+    HOOKED.with(|h| {
+        h.get()
+            .iter()
+            .flatten()
+            .find(|(_, chord)| chord.key == vk && chord.modifiers == mods)
+            .map(|(id, _)| *id)
+    })
 }
 
 pub fn begin_capture(hwnd: HWND) {

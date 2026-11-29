@@ -1,3 +1,4 @@
+use azr_core::shortcuts::{ALT, CTRL, SHIFT, WIN};
 use azr_core::spotlight::Mode;
 use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -47,13 +48,20 @@ thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
     static TAP: Cell<WinTap> = Cell::new(WinTap::default());
     static TARGET: Cell<HWND> = Cell::new(HWND::default());
+    /// vk whose key-up belongs to a consumed hook chord and must stay swallowed
+    static SWALLOW: Cell<u16> = Cell::new(0);
+    /// Windows key tap opens the Launchpad only while this is on
+    static TAP_ON: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn init(_comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
-pub fn bind_windows_key(hwnd: HWND, enabled: bool) {
+/// `enabled` installs the keyboard hook; `tap` also turns a lone Windows key tap
+/// into the Launchpad (off when the Windows key keeps its native Start behaviour).
+pub fn bind_windows_key(hwnd: HWND, enabled: bool, tap: bool) {
+    TAP_ON.set(tap);
     if !enabled {
         shutdown();
         return;
@@ -193,9 +201,32 @@ unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     .iter()
                     .any(|vk| GetAsyncKeyState(*vk) < 0);
             }
+            // Chords the shell reserves (Win + Space and friends) are taken here.
+            if !up && tap.held != 0 {
+                let mods = WIN
+                    | (if GetAsyncKeyState(0x11) < 0 { CTRL } else { 0 })
+                    | (if GetAsyncKeyState(0x12) < 0 { ALT } else { 0 })
+                    | (if GetAsyncKeyState(0x10) < 0 { SHIFT } else { 0 });
+                if let Some(id) = crate::shortcuts::hook_match(key.vkCode as u16, mods) {
+                    tap.used = true; // a consumed chord is not a Windows key tap
+                    TAP.set(tap);
+                    SWALLOW.set(key.vkCode as u16);
+                    let _ = PostMessageW(
+                        Some(TARGET.get()),
+                        WM_HOTKEY,
+                        WPARAM(id as usize),
+                        LPARAM(0),
+                    );
+                    return LRESULT(1);
+                }
+            }
+            if up && SWALLOW.get() == key.vkCode as u16 {
+                SWALLOW.set(0);
+                return LRESULT(1);
+            }
             let alone = tap.event(key.vkCode, up);
             TAP.set(tap);
-            if alone {
+            if alone && TAP_ON.get() {
                 // Mark the key as used before releasing it so Explorer leaves Start closed.
                 let events = [
                     input(0xE8, KEYBD_EVENT_FLAGS(0)),
