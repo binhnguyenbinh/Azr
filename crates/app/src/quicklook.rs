@@ -110,6 +110,7 @@ fn open_from(hwnd: HWND) {
     let hw = hwnd.0 as isize;
     std::thread::spawn(move || {
         let Some(path) = selected_file(hw) else {
+            azr_platform::log::line("quicklook", "tidak ada berkas terpilih");
             return;
         };
         azr_platform::log::line("quicklook", &format!("pratinjau {}", path.display()));
@@ -423,7 +424,6 @@ unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     let n = GetClassNameW(fg, &mut buf);
                     let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
                     if explorer_class(&class) {
-
                         open_from(fg);
                         return LRESULT(1);
                     }
