@@ -27,15 +27,17 @@ Set-Content -Path (Join-Path $cfg 'pins.txt') -Value $pins -Encoding UTF8
 
 # 3. Settings: chi sua key co that, giu nguyen phan con lai
 $file = Join-Path $cfg 'settings.cfg'
-$want = [ordered]@{
-    takeover     = 1
-    dock         = 'fixed'
-    lang         = 'vi'
-    icon_pack    = 1
-    clock_24h    = 1
-    main_display = 0
-    autostart    = 1
-    menubar      = 1
+$want# Azr ghi de settings.cfg bang trang thai trong bo nho, nen phai tat Azr truoc khi chay script.
+ = [ordered]@{
+    takeover        = 'true'
+    dock            = 'fixed'
+    lang            = 'vi'
+    icon_pack       = 'true'
+    clock_24h       = 'true'
+    main_display    = 0
+    autostart       = 'true'
+    menubar         = 'true'
+    shortcut_search = '8,32'   # Win + Space = Spotlight (8 = WIN, 32 = VK_SPACE)
 }
 if (-not (Test-Path $file)) {
     Set-Content -Path $file -Value "# Azr settings" -Encoding UTF8

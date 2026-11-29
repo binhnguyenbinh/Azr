@@ -54,6 +54,7 @@ const WM_AFTERDROP: u32 = WM_APP + 20;
 const WM_DOWNLOAD: u32 = WM_APP + 21;
 const WM_AGENDA: u32 = WM_APP + 23;
 const WM_SEND: u32 = WM_APP + 24;
+const WM_TOAST: u32 = WM_APP + 25;
 
 const T_DWELL: usize = 1;
 const T_LEAVE: usize = 2;
@@ -76,6 +77,8 @@ const T_DLDONE: usize = 18;
 const T_SEND: usize = 19;
 const T_SENDDONE: usize = 20;
 const T_TESTSEND: usize = 21;
+const T_TOAST: usize = 22;
+const TOAST_LINGER_MS: u32 = 7000;
 const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 struct SendSess {
@@ -284,6 +287,9 @@ pub struct Notch {
     dl: Option<azr_core::notch::download::Download>,
     dl_done: Option<azr_core::notch::download::Download>,
     dl_icons: std::collections::HashMap<String, Option<CompositionDrawingSurface>>,
+    toast_watch: Option<crate::toasts::Watch>,
+    toast: Option<crate::toasts::Toast>,
+    toast_icon: Option<CompositionDrawingSurface>,
     cal_sel: i32,
     agenda: Option<azr_platform::agenda::Agenda>,
     cal_events: Option<(views::Date, Option<Vec<azr_platform::agenda::Event>>)>,
@@ -442,6 +448,9 @@ impl Notch {
                 dl: None,
                 dl_done: None,
                 dl_icons: std::collections::HashMap::new(),
+                toast_watch: None,
+                toast: None,
+                toast_icon: None,
                 cal_sel: 0,
                 agenda: None,
                 send: None,
@@ -487,6 +496,7 @@ impl Notch {
                 d.publish_notch();
                 d.update_visibility();
                 d.sync_download_watch();
+        d.sync_toast_watch();
             });
             crate::prefs::listen(hwnd);
             if std::env::var_os("AZR_TEST_SEND").is_some() {
@@ -523,6 +533,7 @@ impl Notch {
                 && (self.dl.is_some() || self.dl_done.is_some()))
                 || self.send_compact().is_some(),
             wide_music: crate::prefs::get().notch_idle == 2,
+            toast: self.toast.is_some(),
         }
     }
 
@@ -709,6 +720,42 @@ impl Notch {
             self.dl = None;
             self.dl_done = None;
         }
+    }
+
+    fn sync_toast_watch(&mut self) {
+        if self.toast_watch.is_none() {
+            let hw = self.hwnd.0 as isize;
+            self.toast_watch = Some(crate::toasts::spawn(move || post(hw, WM_TOAST)));
+        }
+    }
+
+    fn on_toast(&mut self) {
+        let Some(w) = &self.toast_watch else { return };
+        let mut last = None;
+        while let Ok(t) = w.toasts.try_recv() {
+            last = Some(t);
+        }
+        let Some(t) = last else { return };
+        log::line("toast", &format!("{}: {}", t.app, t.title));
+        self.toast_icon = None;
+        if !t.exe.is_empty() {
+            let px = (52.0 * self.dpi).round() as i32;
+            self.toast_icon = azr_platform::icons::load(&t.exe, px)
+                .and_then(|b| self.paint.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
+        }
+        self.toast = Some(t);
+        self.refresh();
+        self.update_visibility();
+        timer(self.hwnd, T_TOAST, TOAST_LINGER_MS);
+    }
+
+    /// ponytail: one toast at a time, newest wins; a queue is only worth it if a
+    /// burst needs to be read back to back.
+    fn drop_toast(&mut self) {
+        self.toast = None;
+        self.toast_icon = None;
+        self.refresh();
+        self.update_visibility();
     }
 
     fn on_download(&mut self) {
@@ -1115,6 +1162,12 @@ impl Notch {
             cal,
             send,
             send_zone: crate::prefs::get().notch_send,
+            toast: self.toast.as_ref().map(|t| views::ToastView {
+                app: t.app.as_str(),
+                title: t.title.as_str(),
+                body: t.body.as_str(),
+                icon: self.toast_icon.as_ref(),
+            }),
         };
         views::draw(
             &mut self.paint,
@@ -1779,6 +1832,23 @@ impl Notch {
     }
 
     fn on_click(&mut self, x: f32, y: f32) {
+        if let Some(a) = self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action) {
+            match a {
+                Action::ToastClose => {
+                    self.drop_toast();
+                    return;
+                }
+                Action::ToastOpen if !matches!(self.mode, Mode::Open(_)) => {
+                    let exe = self.toast.as_ref().map(|t| t.exe.clone()).unwrap_or_default();
+                    if !exe.is_empty() {
+                        azr_platform::launch::open(&exe);
+                    }
+                    self.drop_toast();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if !matches!(self.mode, Mode::Open(_)) && !self.on_media_button(x, y) {
             kill(self.hwnd, T_DWELL);
             self.dispatch(Event::Click);
@@ -1798,7 +1868,7 @@ impl Notch {
             Action::Prev => {
                 let _ = self.media.commands.send(Command::Prev);
             }
-            Action::Seek(..) | Action::Zone(_) => {}
+            Action::Seek(..) | Action::Zone(_) | Action::ToastOpen | Action::ToastClose => {}
             Action::ShelfItem(i) => {
                 if let Some(it) = self.shelf.items().get(i) {
                     azr_platform::launch::open(&it.path);
@@ -1929,7 +1999,7 @@ impl Notch {
             edge_armed: self.edge_armed,
             starting: self.starting,
             fullscreen: self.overlap.fullscreen,
-            revealing: false,
+            revealing: self.toast.is_some(),
         };
         let hide = self.off || should_hide(self.vis, &inputs);
         if let Some(s) = &self.strip {
@@ -2171,6 +2241,7 @@ impl Notch {
                 self.rotate_glance();
                 self.sync_glance();
             }
+            T_TOAST => self.drop_toast(),
             T_LYRIC => self.on_lyric_tick(),
             T_PRIVACY => self.poll_privacy(),
             T_SEND => {
@@ -2328,6 +2399,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_RBUTTONUP => {
             let (x, y) = xy(lp);
             with(hwnd, |d| d.on_right_click(x, y));
+            LRESULT(0)
+        }
+        m if m == WM_TOAST => {
+            with(hwnd, |d| d.on_toast());
             LRESULT(0)
         }
         m if m == MENU_PICK => {

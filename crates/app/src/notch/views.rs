@@ -25,6 +25,8 @@ pub enum Action {
     TimerMinus,
     CalDay(i32),
     SendDone,
+    ToastOpen,
+    ToastClose,
 }
 
 pub struct Region {
@@ -90,6 +92,14 @@ pub struct Data<'a> {
     pub cal: CalView<'a>,
     pub send: Option<SendView<'a>>,
     pub send_zone: bool,
+    pub toast: Option<ToastView<'a>>,
+}
+
+pub struct ToastView<'a> {
+    pub app: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub icon: Option<&'a CompositionDrawingSurface>,
 }
 
 pub struct SendView<'a> {
@@ -190,6 +200,7 @@ pub fn draw(
         View::Compact(Activity::Shelf) => compact_shelf(p, c, f, d),
         View::Compact(Activity::Download) => compact_download(p, c, f, d),
         View::Compact(Activity::Player) => compact_player(p, c, f, d, regions, live),
+        View::Compact(Activity::Toast) => compact_toast(p, c, f, d, regions),
         View::Open(tab) => {
             header(p, c, f, tab, d, regions);
             match tab {
@@ -1132,6 +1143,138 @@ fn compact_glance(p: &mut Painter, c: &ContainerVisual, f: Frame, d: &Data) {
         Anchor::Right,
         max + p.px(2.0),
     );
+}
+
+const TILE: [[u8; 3]; 6] = [
+    [94, 92, 230],
+    [255, 149, 0],
+    [48, 209, 88],
+    [10, 132, 255],
+    [255, 69, 58],
+    [175, 82, 222],
+];
+
+fn tile_color(app: &str) -> [u8; 3] {
+    let sum = app
+        .bytes()
+        .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    TILE[(sum % TILE.len() as u32) as usize]
+}
+
+fn compact_toast(
+    p: &mut Painter,
+    c: &ContainerVisual,
+    f: Frame,
+    d: &Data,
+    regions: &mut Vec<Region>,
+) {
+    let Some(t) = &d.toast else { return };
+    let h = f.h;
+    let a = p.px(52.0);
+    let ax = f.x0 + p.px(14.0);
+    let ay = (h - a) / 2.0;
+    match t.icon {
+        Some(s) => {
+            p.image(c, s, ax, ay, a, a, p.px(12.0));
+        }
+        None => {
+            let rgb = tile_color(t.app);
+            p.rect(
+                c,
+                ax,
+                ay,
+                a,
+                a,
+                p.px(12.0),
+                Color {
+                    A: 255,
+                    R: rgb[0],
+                    G: rgb[1],
+                    B: rgb[2],
+                },
+            );
+            let letter = t
+                .app
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string();
+            p.text(
+                c,
+                &letter,
+                ax + a / 2.0,
+                ay + (a - p.px(22.0) * 1.35) / 2.0,
+                22.0,
+                700,
+                WHITE,
+                0.95,
+                Anchor::Center,
+                a,
+            );
+        }
+    }
+    let tx = ax + a + p.px(14.0);
+    let close_x = f.x0 + f.w - p.px(18.0);
+    let max = (close_x - p.px(14.0) - tx).max(p.px(40.0));
+    let app = p.fit(&t.app.to_uppercase(), 10.5, 600, max);
+    p.text(
+        c,
+        &app,
+        tx,
+        p.px(15.0),
+        10.5,
+        600,
+        WHITE,
+        0.55,
+        Anchor::Left,
+        max + p.px(2.0),
+    );
+    let title = p.fit(t.title, 13.5, 600, max);
+    p.text(
+        c,
+        &title,
+        tx,
+        p.px(31.0),
+        13.5,
+        600,
+        WHITE,
+        1.0,
+        Anchor::Left,
+        max + p.px(2.0),
+    );
+    if !t.body.is_empty() {
+        let body = p.fit(t.body, 12.0, 400, max);
+        p.text(
+            c,
+            &body,
+            tx,
+            p.px(52.0),
+            12.0,
+            400,
+            [232, 232, 238],
+            0.72,
+            Anchor::Left,
+            max + p.px(2.0),
+        );
+    }
+    p.sym(c, Sym::XCircle, close_x, h / 2.0, 12.0, WHITE, 0.4);
+    regions.push(Region {
+        x: close_x - p.px(12.0),
+        y: h / 2.0 - p.px(12.0),
+        w: p.px(24.0),
+        h: p.px(24.0),
+        action: Action::ToastClose,
+        vis: None,
+    });
+    regions.push(Region {
+        x: f.x0,
+        y: 0.0,
+        w: f.w,
+        h,
+        action: Action::ToastOpen,
+        vis: None,
+    });
 }
 
 fn compact_download(p: &mut Painter, c: &ContainerVisual, f: Frame, d: &Data) {

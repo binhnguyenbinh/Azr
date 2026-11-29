@@ -65,6 +65,7 @@ pub fn step(mode: Mode, ev: Event, open_on: OpenOn, hovering: bool) -> Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
     TimerEnding,
+    Toast,
     Download,
     Player,
     Lyrics,
@@ -87,11 +88,15 @@ pub struct Live {
     pub glance: bool,
     pub download: bool,
     pub wide_music: bool,
+    pub toast: bool,
 }
 
 pub fn activity(l: &Live) -> Option<Activity> {
     if l.timer_left_s.is_some_and(|s| s <= 60) {
         return Some(Activity::TimerEnding);
+    }
+    if l.toast {
+        return Some(Activity::Toast);
     }
     if l.download {
         return Some(Activity::Download);
@@ -168,6 +173,7 @@ pub fn size(l: Look, dpi: f32) -> Size {
         View::Compact(Activity::Lyrics) => (420.0, 32.0, 16.0),
         View::Compact(Activity::Glance) => (220.0, 30.0, 15.0),
         View::Compact(Activity::Download) => (300.0, 36.0, 18.0),
+        View::Compact(Activity::Toast) => (380.0, 84.0, 20.0),
         View::Compact(Activity::Player) => (540.0, 100.0, 30.0),
         View::Compact(_) => (292.0, 30.0, 15.0),
         View::Open(Tab::Play) => (600.0, 214.0, 28.0),

@@ -20,6 +20,7 @@ mod paths;
 mod popup;
 mod power;
 mod prefs;
+mod quicklook;
 mod services;
 mod settings_win;
 mod shortcuts;
@@ -29,6 +30,7 @@ mod spotlight;
 mod stage;
 mod strip;
 mod switcher;
+mod toasts;
 mod topmost;
 mod trayapps;
 mod updates;
@@ -246,6 +248,9 @@ fn main() {
     }
     if azr_platform::cursors::recover_leftover(&paths::config_dir().join("cursors_replaced.flag")) {
         log::line("cursor", "kursor sistem dipulihkan");
+    }
+    if let Err(e) = quicklook::init() {
+        log::line("quicklook", &format!("gagal: {e}"));
     }
     if let Err(e) = macshortcuts::init() {
         log::line("macshortcuts", &format!("gagal: {e}"));
