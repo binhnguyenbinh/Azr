@@ -256,6 +256,35 @@ thread_local! {
     static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
 }
 
+/// Visible spotlight hwnd, 0 when closed. Read from the mouse hook, which cannot
+/// touch the thread-local `SPOT` without risking a re-entrant borrow.
+static SPOT_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static MOUSE_HOOK: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Click anywhere outside the card = dismiss, exactly like macOS Spotlight. The
+/// window usually never becomes foreground (SetForegroundWindow from a background
+/// process is refused), so WM_ACTIVATE alone cannot be trusted to close it.
+unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wp.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+        )
+    {
+        let hwnd = HWND(SPOT_HWND.load(std::sync::atomic::Ordering::Relaxed) as *mut _);
+        if !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() {
+            let p = &*(lp.0 as *const MSLLHOOKSTRUCT);
+            let mut r = windows::Win32::Foundation::RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok()
+                && (p.pt.x < r.left || p.pt.x >= r.right || p.pt.y < r.top || p.pt.y >= r.bottom)
+            {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE_SPOT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
 fn with_spot<R>(f: impl FnOnce(&mut Spot) -> R) -> Option<R> {
     SPOT.with(|c| {
         c.try_borrow_mut()
@@ -344,6 +373,9 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
             None,
         )?;
         crate::shortcuts::init(hwnd);
+        if let Ok(hook) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(hi), 0) {
+            MOUSE_HOOK.store(hook.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        }
         let h = hwnd.0 as isize;
         CTL.with(|c| {
             *c.borrow_mut() = Some(Ctl {
@@ -365,6 +397,12 @@ pub fn shortcut_label() -> Option<String> {
 }
 
 pub fn shutdown() {
+    let hook = MOUSE_HOOK.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if hook != 0 {
+        unsafe {
+            let _ = UnhookWindowsHookEx(HHOOK(hook as *mut _));
+        }
+    }
     crate::shortcuts::shutdown();
 }
 
@@ -404,6 +442,10 @@ fn toggle_mode_with_fullscreen(mode: Mode, allow_fullscreen: bool) {
             let prepared = started.elapsed();
             SPOT.with(|c| *c.borrow_mut() = Some(s));
             with_spot(|s| {
+                SPOT_HWND.store(
+                    s.popup.hwnd.0 as isize,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 s.reset_state(mode);
                 s.render();
                 let root = s.popup.root().clone();
@@ -445,6 +487,7 @@ pub fn close_for_fullscreen() {
 }
 
 pub fn close() {
+    SPOT_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
     let s = SPOT.with(|c| c.borrow_mut().take());
     if let Some(s) = s {
         finish_closing();
