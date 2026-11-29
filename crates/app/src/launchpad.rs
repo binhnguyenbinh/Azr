@@ -50,6 +50,8 @@ thread_local! {
     static TARGET: Cell<HWND> = Cell::new(HWND::default());
     /// vk whose key-up belongs to a consumed hook chord and must stay swallowed
     static SWALLOW: Cell<u16> = Cell::new(0);
+    /// a Win press already spent on a hook chord: its release must not reach the shell
+    static CHORD_USED: Cell<bool> = const { Cell::new(false) };
     /// Windows key tap opens the Launchpad only while this is on
     static TAP_ON: Cell<bool> = const { Cell::new(false) };
 }
@@ -211,12 +213,26 @@ unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     tap.used = true; // a consumed chord is not a Windows key tap
                     TAP.set(tap);
                     SWALLOW.set(key.vkCode as u16);
+                    CHORD_USED.set(true);
                     let _ = PostMessageW(
                         Some(TARGET.get()),
                         WM_HOTKEY,
                         WPARAM(id as usize),
                         LPARAM(0),
                     );
+                    return LRESULT(1);
+                }
+            }
+            // The shell never saw the chord key; a Win release now would read as a lone tap and
+            // open Start. Release it the same way the launchpad tap does: mark it used, then Win up.
+            if up && matches!(key.vkCode, 0x5B | 0x5C) && CHORD_USED.get() {
+                CHORD_USED.set(false);
+                let events = [
+                    input(0xE8, KEYBD_EVENT_FLAGS(0)),
+                    input(0xE8, KEYEVENTF_KEYUP),
+                    input(key.vkCode as u16, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+                ];
+                if SendInput(&events, size_of::<INPUT>() as i32) == events.len() as u32 {
                     return LRESULT(1);
                 }
             }
