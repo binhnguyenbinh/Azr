@@ -321,7 +321,7 @@ pub struct Settings {
     pub menubar_tray: bool,
     /// Bar sits on the bottom edge, left and right of the Dock (WacOS style).
     pub menubar_bottom: bool,
-    /// Finder/Dock Explorer icon starts the WacOS Finder (column view) instead.
+    /// Adds a Dock slot for the Files app (column view next to Explorer).
     pub finder_wacos: bool,
     pub hot: [HotAction; 4],
     pub stage: bool,

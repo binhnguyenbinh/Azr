@@ -8,7 +8,6 @@ const MAX_BYTES: u64 = 12 * 1024 * 1024;
 
 const EXE_ALIASES: &[(&str, &str)] = &[
     ("explorer", "Finder"),
-    ("wacosfinder", "Finder"),
     ("files", "Finder"),
     ("files-stable", "Finder"),
     ("calc", "Calculator"),

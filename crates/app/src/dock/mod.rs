@@ -347,38 +347,21 @@ pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, Strin
     });
 }
 
-/// File manager with Miller columns for the extra Dock slot: the Files app when
-/// installed (WinUI, closest to Explorer), otherwise the WacOS Finder. An
+/// File manager with Miller columns for the extra Dock slot: the Files app. An
 /// explicit path can live in `%APPDATA%\Azr\finder.txt`.
-fn column_finder() -> Option<(std::path::PathBuf, &'static str)> {
-    let base = std::env::var("LOCALAPPDATA").ok()?;
+fn column_finder() -> Option<std::path::PathBuf> {
     let custom = std::fs::read_to_string(paths::config_dir().join("finder.txt"))
         .ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .map(std::path::PathBuf::from)
         .filter(|p| p.exists());
-    if let Some(p) = custom {
-        return Some((p, "Finder (columns)"));
+    if custom.is_some() {
+        return custom;
     }
-    let files = std::path::PathBuf::from(&base)
-        .join("Microsoft\\WindowsApps\\files-stable.exe");
-    if files.exists() {
-        return Some((files, "Files"));
-    }
-    ["WacOS-Rust", "WacOS"]
-        .iter()
-        .map(|dir| {
-            (
-                std::path::PathBuf::from(&base)
-                    .join("Programs")
-                    .join(dir)
-                    .join("bin")
-                    .join("WacOSFinder.exe"),
-                "WacOS Finder",
-            )
-        })
-        .find(|(p, _)| p.exists())
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let files = std::path::PathBuf::from(&base).join("Microsoft\\WindowsApps\\files-stable.exe");
+    files.exists().then_some(files)
 }
 
 /// Adds a Dock slot for the column-view file manager without touching the
@@ -388,8 +371,8 @@ fn with_finder_pin(mut pins: Vec<Pin>) -> Vec<Pin> {
     if !crate::prefs::get().finder_wacos {
         return pins;
     }
-    let Some((finder, name)) = column_finder() else {
-        log::line("dock", "finder: tidak ada app kolom, lewati");
+    let Some(finder) = column_finder() else {
+        log::line("dock", "finder: Files tidak terpasang, lewati");
         return pins;
     };
     let path = finder.to_string_lossy().into_owned();
@@ -398,7 +381,7 @@ fn with_finder_pin(mut pins: Vec<Pin>) -> Vec<Pin> {
     }
     log::line("dock", &format!("finder: pin tambahan -> {path}"));
     pins.push(Pin {
-        name: name.to_string(),
+        name: "Files".to_string(),
         path,
     });
     pins
